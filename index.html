@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lantern Bay · a 360° story</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#061825;color:#f7efd7;font:16px/1.5 system-ui}main{max-width:1120px;margin:auto;padding:22px 4vw}header,section,nav{display:flex;align-items:center;gap:8px;flex-wrap:wrap}header,nav{justify-content:space-between}h1{font:normal clamp(34px,6vw,62px)/1 Georgia;letter-spacing:-.045em;margin:0}small{font-size:12px;letter-spacing:.12em;color:#b4d4db}canvas{width:100%;aspect-ratio:16/9;display:block;cursor:grab;touch-action:none;border-radius:12px;margin:18px 0 6px;background:#0a293a}canvas:active{cursor:grabbing}input[type=range]{width:100%;accent-color:#ffb956;min-height:28px;margin:0}button{border:1px solid #3c6271;border-radius:9px;min-height:44px;font:600 14px system-ui;color:inherit;background:#123244;padding:10px 14px;cursor:pointer}button:hover{border-color:#f3c064}#play{background:#ffc36b;color:#102136;border-color:transparent;min-width:78px}output{font:14px monospace;color:#ffce85;margin-left:auto}p{color:#bed5d9;font-size:15px}details{padding:14px 0;border-top:1px solid #32555f}summary{cursor:pointer}a{color:#ffcc80}nav{margin:14px 0}label{display:block}#file{display:block;max-width:100%;margin:12px 0}input::file-selector-button{min-height:40px}#notice{color:#ffce85}
+@media(max-width:620px){main{padding:14px 3vw}small{font-size:10px}button{font-size:13px;padding:8px}section{gap:6px}output{font-size:12px}canvas{margin-top:12px}nav{justify-content:flex-start}p{font-size:14px}}
+</style>
+<main>
+<header><h1>Lantern Bay</h1><small>TERUNS &nbsp; / &nbsp; 360°</small></header>
+<canvas width="1280" height="720" tabindex="0" aria-label="Panorama of a whale lantern rising over a fishing village. Drag or press the arrow keys to turn."></canvas>
+<input type="range" min="0" max="191" value="0" id="time" aria-label="Story frame">
+<section><button id="play">Play</button><button id="home">Departure</button><button id="end">Flight</button><output></output></section>
+<p id="help">Drag or use the arrow keys. Play follows your heading. Can you find the sailboat by the viaduct?</p>
+<nav><section><button id="turn">Turn 180°</button><button id="straight">Level view</button></section><section><button id="still">Save view</button><button id="sphere">Save 360°</button></section></nav>
+<details><summary>Open your own panorama</summary>
+<p>Choose a 2:1 equirectangular PNG, JPEG or WebP. The local viewer fits it to 4096 × 2048. Drag to frame a detail or play a slow pan. Departure and Flight return to the original story. Your file stays in this tab.</p>
+<label>Local image <input type="file" id="file" accept="image/png,image/jpeg,image/webp"></label><p id="notice" role="status"></p></details>
+<details><summary>About the drawing and exports</summary><p>This silent short was drawn in code. No generative model runs here. Save view exports a perspective PNG at 1280 × 720. Save 360° captures the full sphere as a 2:1 PNG. Use a panoramic viewer to look around the flat map.</p><p><a href="https://teruns.com/before-after-studio?utm_source=github&utm_medium=lantern_bay&utm_campaign=before-after-studio&utm_content=before-after-studio">Compare two stills</a> · <a href="https://github.com/Haihe2026/awesome-ai-motion-examples">More motion studies</a></p></details>
+</main>
+<script>
+'use strict'
+const $=q=>document.querySelector(q),W=4096,H=2048,pi=Math.PI,{cos,sin,abs,sqrt,round,floor,min,max}=Math,rad=W/(pi*2)
+let seed=27379
+const rand=()=>(seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296,r=(a,b)=>a+(b-a)*rand(),pick=a=>a[floor(r(0,a.length))],clip=(n,a,b)=>min(b,max(a,n)),ease=x=>(x=clip(x,0,1),x*x*(3-2*x))
+function layer(){let el=document.createElement('canvas');el.width=W;el.height=H;return el}
+const base=layer(),world=layer(),view=$('canvas')
+let c=base.getContext('2d'),ctx=world.getContext('2d',{willReadFrequently:true}),out=view.getContext('2d')
+const ink='#0a2239',cream='#fff5c0',gold='#ffb538',amber='#ed6728'
+function paint(k,b){if(b){c.strokeStyle=k;c.lineWidth=b;c.stroke()}else{c.fillStyle=k;c.fill()}}
+function path(a,k,b){c.beginPath();for(let i=0;i<a.length;i+=2)c.lineTo(a[i],a[i+1]);paint(k,b)}
+function shape(d,k,b){let z=new Path2D(d);if(b){c.strokeStyle=k;c.lineWidth=b;c.stroke(z)}else{c.fillStyle=k;c.fill(z)}}
+function box(x,y,w,h,k){c.fillStyle=k;c.fillRect(x,y,w,h)}
+function dot(x,y,a,k,b=a){c.beginPath();c.ellipse(x,y,a,b,0,0,2*pi);paint(k)}
+function local(x,y,s,a,fn){c.save();c.translate(x,y);c.scale(s,s);c.rotate(a);fn();c.restore()}
+function grad(y,h,...cols){let g=c.createLinearGradient(0,y,0,y+h);cols.forEach((k,i)=>g.addColorStop(i/(cols.length-1),k));return g}
+function glow(x,y,a,k){let g=c.createRadialGradient(x,y,0,x,y,a);g.addColorStop(0,k);g.addColorStop(1,k.slice(0,7)+'00');box(x-a,y-a,a*2,a*2,g)}
+function line(x,y,u,v,k,b=1){path([x,y,u,v],k,b)}
+function star(x,y,a,k){path([x-a,y,x-.21*a,y-.21*a,x,y-a*1.48,x+.21*a,y-.21*a,x+a,y,x+.21*a,y+.21*a,x,y+a*1.48,x-.21*a,y+.21*a],k)}
+function bulb(x,y,s){glow(x,y,s*5,'#ff8e3080');dot(x,y,s*1.4,amber);dot(x,y,s,cream)}
+function hill(x,y,w,h,k){
+ let a=[x-w,y];for(let j=-1;j<=1;j+=.009)a.push(x+j*w,y-h*(1-j*j)*(.84+.05*cos(j*11)+.07*sin(j*18)+r(-.038,.038)))
+ path([...a,x+w,y],k)
+}
+function cypress(x,y,h){box(x-1,y-h,2,h,ink);for(let i=0;i<32;i++){let u=i/32;dot(x+r(-1,1),y-h*(1-.75*u),h*(.025+.055*sin(u*2.8)),pick(['#082238','#102b3c','#143947']),h*.09)}}
+function house(x,y,w,h,k){
+ let a=pick(['#be816c','#ead3ac','#c58870','#deac81','#b9bec1','#efc8a1']),b=pick(['#574564','#594156','#364360'])
+ box(x,y-h,w,h,a);box(x+w*.59,y-h,w*.41,h,b);box(x,y-h,w,4,'#352a4c83')
+ path([x-4,y-h+1,x+w*.28,y-h-12,x+w*.68,y-h-12,x+w+4,y-h+1],k)
+ line(x-3,y-h,x+w*.28,y-h-12,'#ffa558',1.6)
+ box(x+w*.75,y-h-13,4,11,b)
+ for(let j=8;j<h-4;j+=14)for(let i=4;i<=w-6;i+=9){
+ let light=rand()<.69,u=x+i,v=y-h+j
+ box(u-1,v-1,6,9,ink);if(light){glow(u+2,v+3,10,'#ffae3266');box(u,v,4,6,pick([cream,gold,'#ffe6a6']));box(u,v+2,4,1,'#ac4816')}}
+}
+function town(x,y,s){
+ local(x,y,s,0,()=>{
+ hill(0,0,290,186,ink)
+ for(let j=0;j<5;j++){
+ let m=90+44*j
+ for(let i=-m;i<m;i+=r(25,42)){
+ let h=-139+j*32+i*i/680
+ if(h>3)continue
+ if(rand()<.21)cypress(i,h,56)
+ house(i,h,r(33,55),r(35,68),pick(['#b94638','#5a2844','#70344a','#a73932']))}
+ if(!j){
+ box(9,-226,37,94,'#e8ad6e');box(30,-226,16,94,'#64455a')
+ dot(27,-224,19,'#277382',22);box(7,-225,41,6,'#16314b');line(27,-244,27,-255,gold,2);dot(27,-257,3,gold)
+ for(let i of [13,23,34]){box(i,-211,6,17,ink);box(i+1,-209,4,13,cream)}
+ }}
+ box(-191,-10,385,19,ink);line(-190,-10,193,-10,'#db9759',2)
+ for(let j=-192;j<188;j+=16){bulb(j,-11,1.8);for(let i=0;i<15;i++)box(j+r(-4,4),r(9,81),r(1,11),r(.4,2),'#ffae5580')}
+ for(let a of [-144,-26,99]){line(a,-9,a,-75,ink,2)}
+ for(let [a,b]of [[-144,-26],[-26,99]]){let f=u=>-73+22*sin(pi*u)
+ for(let i=0;i<24;i++){let t=i/24,X=a+t*(b-a);line(X,f(t),X+(b-a)/24,f(t+1/24),ink,1.4);if(i%2===0)bulb(X,f(t)+3,2.7)}}
+ })
+}
+function sail(x,y,s){
+ local(x,y,s,0,()=>{path([-45,0,51,-6,34,10,-30,10],ink);line(-45,0,51,-6,'#f88b45',2)
+ line(4,0,4,-95,ink,3);path([1,-87,-37,-7,0,-10],grad(-87,80,'#ffe691','#be5242'));path([8,-75,8,-11,41,-14],'#9e4145');bulb(4,-95,2)
+ for(let j=0;j<24;j++)box(r(-26,23),11+2*j,r(5,22),1.6,'#ff985567')})
+}
+c.lineJoin=c.lineCap='round'
+box(0,0,W,1040,grad(360,661,'#040d27','#08244b','#104467','#3c8291','#fca276'))
+for(let i=0;i<6500;i++){let x=r(4,W-4),y=r(12,953),a=r(.2,1.15);dot(x,y,a,'#ffe7b0bd',a*sin(y*pi/H));if(i%93===0&&y>330)star(x,y,2.8,cream)}
+for(let i=0;i<95;i++){let x=r(160,W-160),y=r(672,988)
+ for(let j=0;j<16;j++)dot(x+r(-80,80),y+r(-9,8),r(8,70),pick(['#e9b89818','#efaa7f15','#f4ddd00f']),r(.5,6))}
+glow(2124,801,240,'#ffe69594');glow(2124,801,86,'#ffeea186');dot(2124,801,57,'#fff3c4')
+for(let i=0;i<75;i++){let u=r(0,6.28),a=r(0,48);dot(2124+a*cos(u),801+a*sin(u),r(1,8),'#ffcd861f')}
+for(let j=0;j<3;j++){
+ let k=['#87687b','#444568','#1a4562'][j]
+ for(let i=0;i<35;i++){let x=r(0,W),w=r(94,325),h=r(24,158)-j*19
+ let rs=seed;for(let u of [x,x-W,x+W])if(u+w>=0&&u-w<=W){seed=rs;hill(u,1032,w,h,k)}}
+}
+box(0,1020,W,1028,grad(1020,570,'#3c8c9a','#105577','#093552','#07243d','#04162e'))
+for(let j=0;j<12500;j++){let x=r(0,W),y=1022+pow2(rand())*756,a=(y-1020)/756,w=r(1,15)+a*21
+ let k=pick(['#8febed3a','#071f3894','#72b7cc48','#10284069']);box(x,y,w,r(.45,1.8),k);if(x+w>W)box(x-W,y,w,1,k)}
+function pow2(x){return x*x}
+for(let i=0;i<550;i++){let y=r(1020,1280),w=(y-1020)*.21;box(2124+r(-w,w)-11,y,r(4,33),r(.45,2),'#ffdf865e')}
+town(2422,1095,1.08)
+// The western ridge and eastern roadstead have different silhouettes.
+hill(929,1071,320,146,'#16394a');hill(898,1071,299,102,ink)
+const mills=[[716,916,.55],[912,848,1.12],[1072,923,.74]]
+for(let [x,y,s] of mills)local(x,y,s,0,()=>{
+ path([-37,130,-22,-7,22,-7,37,130],grad(0,127,'#f6dfa4','#a95b44'))
+ path([4,-5,23,-7,37,130,4,130],'#803a3e')
+ path([-35,-4,0,-46,35,-4],ink)
+ for(let i=0;i<3;i++){box(-13,27+i*29,9,14,ink);bulb(-9,32+i*29,3)}
+})
+for(let [x,y,s] of mills)hill(x,1045,s*107,1060-y-110*s,'#173246')
+for(let i=0;i<21;i++){let x=680+i*22;house(x,1056+6*sin(i),32,17+i%4*5,'#8a3647');bulb(x,1068,2)}
+for(let i=0;i<15;i++)cypress(694+i*30,1024,36+sin(27*i)*19)
+for(let x of [2792,2960,3175]){
+ let y=816+58*sin(x);hill(x,1020,183,1025-y,'#19354f')
+ path([x-132,1020,x-18,y+62,x+8,y,x+39,y+113,x+123,1020],ink)
+ path([x-57,y+162,x+8,y,x+23,y+62,x+2,y+35,x-17,y+113,x-23,y+94],'#90b0b9')
+}
+for(let j=0;j<2;j++)for(let i=0;i<9;i++)hill(2780+i*47,1020,88,49+28*j+19*sin(i*3+j),j?'#15344b':'#1d4260')
+for(let i=0;i<9;i++){let x=2820+i*45,y=592+53*sin(i*.9);star(x,y,5,cream);if(i)line(x-45,592+53*sin((i-1)*.9),x,y,'#ffe5a888',1)}
+local(3483,1066,1,0,()=>{
+ path([-146,-41,-52,-17,129,-37,111,-1,89,10,-97,10],ink)
+ path([-141,-35,-50,-12,117,-29],'#fa8d40',3)
+ for(let i=0;i<22;i++)bulb(-100+i*9,-8,1.6)
+ for(let [x,h] of [[-82,158],[-7,223],[70,192]]){
+ line(x,-15,x,-h,ink,4);path([x,-h,x-42,-h+9,x,-h+14],'#ffac39')
+ line(x,-h+12,-141,-36,'#0a2948a8');line(x,-h+12,124,-27,'#0a2948a8')
+ for(let j=0;j<3;j++){
+ let y=-h+22+j*(h-59)/3,a=22+j*6,b=(h-62)/3
+ local(x,y,1,-.07,()=>{
+ shape('M-'+a+' 0 h'+(2*a)+' q-12 '+b*.47+' 3 '+b+' q-'+(a+5)+' -6 -'+(2*a+6)+' 0 q11 -'+b*.55+' 3 -'+b,grad(0,b,'#ffcc83','#f36439','#a33443'))
+ line(-a-4,0,a+4,0,ink,2);line(-a*.6,2,-a*.6,b-3,'#fff0a583')
+ })
+ }
+ }
+ for(let i=0;i<135;i++)box(65*sin(i*12)+13*cos(i),11+i*1.1,24+16*sin(i*3),1.4,'#ee884664')
+})
+// A continuous stone viaduct straddles the longitude wrap.
+for(let x of [0,W]){
+ local(x,0,1,0,()=>{
+ for(let j=-4;j<=4;j++){
+ let a=j*82
+ shape('M'+(a-42)+' 1058v-132h84v132h-10v-63a32 36 0 0 0 -64 0v63Z',grad(925,125,'#67394a','#1b3650','#0c2842'))
+ shape('M'+(a-35)+' 1058v-63a35 39 0 0 1 70 0v63','#dc8c58',2)
+ for(let i=0;i<9;i++){let u=pi*i/8;line(a+34*cos(u),995-38*sin(u),a+39*cos(u),995-44*sin(u),'#fb9c5a',1)}
+ for(let i=-2;i<=2;i++){box(a+i*16-1,916,2,11,ink);bulb(a+i*16,915,1.7)}
+ box(a+30,1048,23,11,ink)
+ }
+ for(let a of [-360,360])line(a,892,a,946,ink,4);line(-370,925,370,925,ink,5);line(-370,930,370,930,gold,2);line(-370,914,370,914,ink,1.6)
+ for(let j=-16;j<=16;j++){let a=j*22;line(a,894+13*cos(a/72),a+22,894+13*cos((a+22)/72),ink);bulb(a,895+13*cos(a/72),3)}
+ })
+}
+for(let x of [1584,2990,385,3850]){
+ hill(x,1093,155,76,ink);for(let j=0;j<12;j++)cypress(x+r(-86,86),1042,r(36,115))
+ if(x===2990)continue
+ if(x===385||x===3850){
+ let u=x===385?1:-1,a=x===385?362:W-362
+ path([a-u*14,1080,a-u*16,981,a-u*5,929,a,897,a+u*55,862,a+u*95,908,a+u*153,1093],ink)
+ let saved=seed;for(let j=0;j<9;j++){cypress(a+u*(10+j*8),909-j*2,43+(j*37%60))}seed=saved
+ continue
+ }
+ local(x,1045,1,0,()=>{path([-24,0,-11,-142,11,-142,24,0],'#eac59f');path([5,-142,11,-142,24,0,7,0],'#83415a')
+ for(let i=1;i<=3;i++)box(-10-i*3,-144+i*37,21+i*6,14,'#b74437')
+ box(-18,-149,36,10,ink);box(-13,-174,26,25,gold);path([-23,-173,0,-190,23,-173],ink);bulb(0,-161,8)})
+}
+for(let j=0;j<23;j++){let x=r(100,W-100),y=r(1042,1120),a=r(.22,.55);if(abs(x-3483)>175&&abs(x-2400)>170&&abs(x-1890)>55)sail(x,y,a)}
+sail(70,1150,1.58);sail(4007,1082,.84);sail(1306,1108,1.25);sail(2760,1150,1.24)
+// The paper lantern and its moving suspension lines live in angular coordinates.
+function whale(t){
+ let body='M-112 14 Q-157 5 -177 -35 Q-204 -42 -209 -70 Q-176 -71 -162 -48 Q-163 -83 -124 -91 Q-123 -58 -158 -34 Q-133 -7 -104 -15 C-50 -33 -6 -91 91 -72 C160 -59 194 -2 152 31 Q118 64 42 58 Q-36 57 -112 14Z'
+ glow(33,0,221,'#ffa32a6b')
+ shape(body,grad(-80,138,'#ffc543','#ff8b24','#fc4920','#a31e2e'))
+ c.save();c.clip(new Path2D(body))
+ glow(87,-24,122,'#fff187df');glow(-20,-6,79,'#ffed71af')
+ shape('M-120 10 Q62 38 173 8 L170 91 L-144 80Z',grad(13,51,'#ffeb94','#ffb435','#e14c25'))
+ for(let i=-161;i<180;i+=16){let b=clip((i-48)*.28,-16,29)
+ shape('M'+i+' -92 q'+(2*b)+' 74 0 170','#9f363ca1',1.65)
+ shape('M'+(i+2)+' -92 q'+(2*b)+' 74 0 170','#fffaa25c',1)}
+ for(let i=0;i<4;i++)shape('M-95 15 Q65 '+(31+i*8)+' 172 '+(11+i*7),'#d369288e',1.5)
+ for(let j=0;j<17;j++){let x=j*13-97,y=2-31*sin(j*pi/19);if(j%4===0)star(x,y,6.5,cream);else dot(x,y,2.2,cream)}
+ for(let j=0;j<100;j++){let x=(j*87%259)-91,y=-64+(j*31%70);dot(x,y,1.1,'#fff8a3b0')}
+ c.restore();shape(body,'#993527',2.1)
+ shape('M-130 -84 Q-155 -59 -161 -38 Q-180 -60 -203 -66','#fff09d',2)
+ dot(122,-7,12,'#db5630');dot(122,-7,9,ink);dot(125,-10,3,cream)
+ shape('M134 13 Q156 17 165 3','#9c341d',2.4)
+ local(44,23,1,.16*sin(t*3),()=>{
+ shape('M7 -7 Q-3 36 -79 53 Q-52 7 -21 2Z',grad(0,54,'#022f53','#1d9e98','#ffcf61'))
+ for(let i=0;i<5;i++)shape('M-5 1 Q-24 '+(4+i*6)+' '+(-66+i*7)+' '+(48-i*5),'#ffdc75ba',1.2)
+ })
+ for(let j=0;j<4;j++){let x=-105+j*42,y=19+12*j,h=15+(j%2)*11
+ let m=x-5+4*sin(3*t+j);line(x,y,m,y+h,'#f6be4c',1.2);bulb(m,y+h,3);line(m,y+h+3,m-3,y+h+12,amber,2)}
+ for(let j=0;j<3;j++){let y=-43+j*5
+ shape('M-159 '+y+' q-31 '+(22+15*sin(3*t+j))+' -66 14 t-78 '+(12*sin(3*t+j)+28),['#dd3b31','#ffbe47','#1eaaa7'][j],3)}
+}
+function skiff(x,y,t){
+ local(x,y,1.05,.025*sin(t*2.9),()=>{
+ for(let i=0;i<45;i++){let v=sin(i*2.31+t*2)*11;box(v-46*cos(i*.37),i*1.1+13,23,1.5,'#07223dbb');box(49+v,i*1.5+15,6+cos(i)*4,1.6,'#ffb447b5')}
+ path([-75,-7,-30,0,29,0,77,-12,51,14,-48,14],ink)
+ path([-75,-7,-30,0,29,0,77,-12],'#dd7839',2.5)
+ for(let a of [-18,4]){let h=a<0?32:24;dot(a,-h,7,ink);dot(a,-h+16,9,ink,14);box(a-10,-h+6,19,4,a<0?'#e24830':'#ffb33b');dot(a,-h-4,7,'#bc3b29',4)}
+ line(46,-6,46,-52,ink,2);line(46,-51,59,-51,ink,2);line(57,-51,57,-43,ink)
+ bulb(57,-38,5);line(-23,-16,-60,15,ink,3)
+ })
+}
+function scene(n){
+ let u=ease(n/191),t=n/24
+ c=ctx;c.lineCap=c.lineJoin='round';c.drawImage(base,0,0)
+ for(let [x,y,s] of mills)local(x,y,s,t*.45+s,()=>{
+  for(let i=0;i<4;i++){
+   path([3,16,3,92,24,92,14,16],'#f2bc83');line(0,0,0,96,ink,4)
+   for(let j=0;j<7;j++)line(2,20+j*11,15+j*1.5,20+j*11,'#9b493f')
+   c.rotate(pi/2)
+  }
+  dot(0,0,10,ink);dot(0,0,4,gold)
+ })
+ let X=1910+384*u,Y=919-159*u+6*sin(t*1.8)
+ for(let i=0;i<195;i++){
+ let y=1041+i*.81,dx=cos(i*41+t*2)*32+sin(i+3*t)*55
+ c.globalAlpha=(1-i/200)*(.35-.21*u);box(X+dx,y,13+12*sin(i),1.7,i%3?gold:'#ff7d2d')}
+ c.globalAlpha=1
+ local(X,Y,1,-.08-.082*sin(pi*u)+.038*cos(t*1.5),()=>whale(t))
+ for(let i=0;i<47;i++){
+ let z=.3+.65*(sin(i*7)+1)/2,h=(n/191)*z
+ let x=1570+(i*233%961)+48*h+sin(t+i)*5,y=1019-((i*113)%240)*.48-432*h
+ let fade=ease((max(abs(x-X)-173,abs(y-Y)-71)+8)/32)
+ let a=fade*ease((n/191-.07-(i%7)*.054)*4)
+ if(a>0)local(x,y,(.39+.53*cos(i*2)*cos(i*2))*a,.1*sin(t+i),()=>{
+ glow(0,1,21,'#ff93369a');box(-5,-8,10,15,'#ef5227');dot(0,-1,5,'#ffba34',7);dot(0,2,2,cream,4);box(-3,6,6,1,ink)})
+ }
+ for(let i=0;i<400;i++){
+ let x=1170+i*5,y=1041+(i*37)%194
+ box(x+5*sin(t*1.5+i),y,6+sin(i)*5,1,'rgba(152,248,244,'+(.21+.18*cos(t*3+i))+')')}
+ skiff(2001+131*u,1142-10*u+2*sin(t*3),t)
+}
+let frame=0,yaw=0,pitch=0,delta=0,rise=0,user=null,playing=false,req,origin
+const play=$('#play'),time=$('#time')
+function pixels(){return new Uint32Array(ctx.getImageData(0,0,W,H).data.buffer)}
+let map=null,tilt=NaN,uv,buffer,pix,last=-1
+function project(w){
+ // Pinhole ray, rotated about the camera's local x axis, then around world up.
+ let h=w*9/16
+ if(!map||map.width!==w||tilt!==pitch){
+  tilt=pitch;map=out.createImageData(w,h);uv=new Float32Array(w*h*2)
+  buffer=new Uint32Array(map.data.buffer)
+  let sy=sin(pitch/rad),cy=cos(pitch/rad),f=w*.588
+  for(let y=0,i=0;y<h;y++){
+   let b=(h/2-y-.5)/f,s=cy-b*sy,v=sy+b*cy
+   for(let x=0;x<w;x++){
+    let a=(x+.5-w/2)/f
+    uv[i++]=rad*Math.atan2(a,s)+2047.5
+    uv[i++]=clip(1023.5-rad*Math.atan2(v,sqrt(s*s+a*a)),0,2046.999)
+   }
+  }
+ }
+ let offset=((yaw%W+W)%W)+4096
+ for(let i=0,j=0;i<buffer.length;i++){
+  let x=uv[j++]+offset,y=uv[j++],ix=x|0,iy=y|0
+  let a=((x-ix)*256)|0,b=((y-iy)*256)|0
+  let l=(iy<<12)+(ix&4095),r=(iy<<12)+((ix+1)&4095)
+  let top=mix(pix[l],pix[r],a),bt=mix(pix[l+W],pix[r+W],a)
+  buffer[i]=mix(top,bt,b)|0xff000000
+ }
+ if(view.width!==w){view.width=w;view.height=h}
+ out.putImageData(map,0,0)
+}
+function mix(a,b,t){let s=256-t;return (((a&16711935)*s+(b&16711935)*t)>>>8&16711935)|(((a&65280)*s+(b&65280)*t)>>>8&65280)}
+function draw(w=1280){
+ if(!user&&last!==frame){scene(frame);pix=pixels();last=frame}
+ project(w);time.value=frame;$('output').value=(frame/24).toFixed(2)+'s'
+ return view
+}
+function seek(n,w){
+ frame=n;yaw=user?origin+ease(n/191)*760:-35+195*ease(n/191)+delta;pitch=(user?0:93)+rise
+ if(!playing)play.textContent=frame===191?'Replay':'Play';return draw(w)
+}
+function stop(){cancelAnimationFrame(req);playing=false;play.textContent=frame===191?'Replay':'Play'}
+function cue(n){
+ stop();user=null;delta=rise=0;last=-1;$('#file').value='';$('#notice').textContent='';seek(n);stop()
+}
+$('#home').onclick=()=>cue(0);$('#end').onclick=()=>cue(191)
+time.oninput=()=>{stop();seek(+time.value,768);stop()}
+time.onchange=()=>draw()
+play.onclick=()=>{
+ if(playing){stop();draw();return}
+ if(frame===191)seek(0,768)
+ let start=performance.now()-frame*1000/24;playing=true;play.textContent='Pause'
+ function run(ms){
+ let n=clip(floor((ms-start)*.024),0,191)
+ if(frame!==n)seek(n,n===191?1280:640)
+ if(n===191)stop();else req=requestAnimationFrame(run)}
+ req=requestAnimationFrame(run)
+}
+function change(x,y,w){
+ stop();yaw=((x+2048)%W+W)%W-2048;pitch=clip(y,-1024,1024)
+ rise=pitch-(user?0:93)
+ if(user)origin=yaw-ease(frame/191)*760
+ else delta=yaw+35-195*ease(frame/191)
+ draw(w)
+}
+$('#turn').onclick=()=>change(yaw+2048,pitch)
+$('#straight').onclick=()=>change(yaw,0)
+let down
+view.onpointerdown=e=>{stop();view.setPointerCapture(e.pointerId);down=[e.clientX,e.clientY,yaw,pitch]}
+view.onpointermove=e=>{if(!down)return
+ let u=rad/(view.clientWidth*.588);change(down[2]+(down[0]-e.clientX)*u,down[3]+(e.clientY-down[1])*u,512)}
+view.onlostpointercapture=()=>{down=null;draw()}
+view.onkeydown=e=>{let d={ArrowLeft:[-70,0],ArrowRight:[70,0],ArrowUp:[0,70],ArrowDown:[0,-70]}[e.key];if(d){e.preventDefault();change(yaw+d[0],pitch+d[1])}}
+function save(el,name){
+ let a=document.createElement('a');a.href=el.toDataURL();a.download=(user?'My-panorama':'Lantern-Bay')+'-'+name+'-'+frame+'.png';a.click()}
+$('#still').onclick=()=>{stop();draw();save(view,'view')}
+$('#sphere').onclick=()=>{stop();save(world,'360')}
+$('#file').onchange=async e=>{
+ let f=e.target.files[0];if(!f)return
+ stop();let img=new Image(),url=URL.createObjectURL(f)
+ try{
+ if(!/^image\/(png|jpeg|webp)$/.test(f.type))throw Error()
+ img.src=url;await img.decode()
+ if(img.naturalWidth!==2*img.naturalHeight)throw Error()
+ ctx.fillStyle='#061825';ctx.fillRect(0,0,W,H);ctx.drawImage(img,0,0,W,H)
+ user=true;origin=rise=delta=0;pix=pixels();seek(0);stop()
+ $('#notice').textContent='Loaded locally. Drag to choose your starting view.'
+ }catch{$('#notice').textContent='Choose a readable 2:1 PNG, JPEG or WebP. Your scene is unchanged.'}
+ finally{URL.revokeObjectURL(url);e.target.value=''}
+}
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stop()})
+seek(0)
+</script></html>
